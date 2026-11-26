@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Free-threading meets nested parallelism — joblib#1871</title>
+<title>Free-threading meets nested parallelism — joblib/joblib#1871</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Serif:ital,wght@0,400;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -223,10 +223,7 @@ background-color: #040524
 
 # Free-threading meets *nested parallelism*
 
-<div class="sub">Early results on fixing BLAS and OpenMP oversubscription in scikit-learn, with <code>joblib#1871</code></div>
-
-<div class="sub" style="margin-top:22px;font-size:24px;color:var(--orange)">Removing the GIL promises efficient multithreading in Python.</div>
-
+<div class="sub">Fixing BLAS and OpenMP oversubscription in scikit-learn, with <code>joblib/joblib#1871</code></div>
 <div class="who">Olivier Grisel · Probabl</div>
 
 ???
@@ -249,6 +246,7 @@ background-color: #040524
 <div class="callout">Threads share memory: <strong>no pickling, no IPC, no worker start-up</strong></div>
 </div>
 <div>
+<div style="font-size:24px;color:var(--orange);margin-bottom:24px">Removing the GIL promises efficient multithreading in Python.</div>
 <div class="small" style="margin-bottom:10px">Free-threaded builds used in this talk</div>
 <span class="pill on">Python 3.14t</span>
 <span class="pill on">NumPy 2.5</span>
@@ -273,7 +271,7 @@ background-color: #040524
 <pre class="remark-code run-code" style="font-size:16px;line-height:1.5;padding:16px 20px !important;margin:0">RandomizedSearchCV(blas_pipeline, param_grid).fit(X, y)</pre>
 
 <div class="chain">
-<div class="step"><div class="tag">joblib · Python</div><h3>Workers</h3><p>The search runs fits in worker threads or processes</p></div>
+<div class="step"><div class="tag">joblib · Python</div><h3>Parallel Python</h3><p>The search runs fits in worker threads or processes</p></div>
 <div class="arrow">→</div>
 <div class="step native"><div class="tag">Python</div><h3>blas_pipeline.fit</h3><p>Pure Python code, run once per worker</p></div>
 <div class="arrow">→</div>
@@ -413,23 +411,23 @@ background-color: #040524
 
 <div class="grp"><div class="name">OpenBLAS<br>OpenMP</div><div class="bars">
 <div class="bar"><b class="c-seq" style="width:25%"></b><span>1.00× <u>9.9 s</u></span></div>
+<div class="bar"><b class="c-loky" style="width:82%"></b><span>3.28×</span></div>
 <div class="bar"><b class="c-main" style="width:3.5%"></b><span>0.14× <u>70.8 s</u></span></div>
 <div class="bar"><b class="c-pr" style="width:95.5%"></b><span>3.82× <u>2.8 s</u></span></div>
-<div class="bar"><b class="c-loky" style="width:82%"></b><span>3.28×</span></div>
 </div></div>
 
 <div class="grp"><div class="name">OpenBLAS<br>pthreads</div><div class="bars">
 <div class="bar"><b class="c-seq" style="width:25%"></b><span>1.00× <u>9.6 s</u></span></div>
+<div class="bar"><b class="c-loky" style="width:76%"></b><span>3.05×</span></div>
 <div class="bar"><b class="c-main" style="width:23.5%"></b><span>0.94×</span></div>
 <div class="bar"><b class="c-pr" style="width:88.5%"></b><span>3.54× <u>2.7 s</u></span></div>
-<div class="bar"><b class="c-loky" style="width:76%"></b><span>3.05×</span></div>
 </div></div>
 
 <div class="grp"><div class="name">MKL</div><div class="bars">
 <div class="bar"><b class="c-seq" style="width:25%"></b><span>1.00× <u>9.9 s</u></span></div>
+<div class="bar"><b class="c-loky" style="width:81%"></b><span>3.23×</span></div>
 <div class="bar"><b class="c-main" style="width:76%"></b><span>3.05×</span></div>
 <div class="bar"><b class="c-pr" style="width:90%"></b><span>3.59× <u>2.7 s</u></span></div>
-<div class="bar"><b class="c-loky" style="width:81%"></b><span>3.23×</span></div>
 </div></div>
 
 ???
