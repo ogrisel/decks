@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Free-threading meets nested parallelism — joblib#1871</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Serif:ital,wght@0,400;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ------------------------------------------------------------------
+   Design tokens, taken from probabl.ai
+   ------------------------------------------------------------------ */
+:root {
+  --beige:       #f4f3ef;
+  --beige-dark:  #e4e1dd;
+  --black:       #121212;
+  --navy:        #040524;
+  --orange:      #ff7900;
+  --blue-light:  #4cd0ff;
+  --white:       #ffffff;
+  --muted:       rgba(4, 5, 36, .62);
+  --sans:  "Suisse Intl", "Inter", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --serif: "IBM Plex Serif", Georgia, serif;
+  --mono:  "Suisse Intl Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body { background: var(--navy); }
+
+.remark-slide-content {
+  font-family: var(--sans);
+  font-size: 25px;
+  line-height: 1.4;
+  color: var(--navy);
+  background: var(--beige);
+  padding: 58px 72px 84px;
+  letter-spacing: -.005em;
+}
+
+/* logo bottom-left, slide number bottom-right */
+.remark-slide-content::after {
+  content: "";
+  position: absolute; left: 72px; bottom: 30px;
+  width: 98px; height: 28px;
+  background: url(probabl-logo.svg) no-repeat left center / contain;
+}
+.remark-slide-number {
+  font-family: var(--mono); font-size: 15px; color: var(--muted);
+  right: 72px; bottom: 32px; opacity: 1;
+}
+
+/* ---------- typography ---------- */
+h1, h2, h3 { font-family: var(--sans); font-weight: 500; margin: 0; letter-spacing: -.03em; }
+h1 { font-size: 72px; line-height: 1.02; }
+h2 { font-size: 46px; line-height: 1.08; margin-bottom: 26px; }
+h3 { font-size: 26px; letter-spacing: -.01em; margin-bottom: 8px; }
+p  { margin: 0 0 14px; }
+em { font-family: var(--serif); font-style: italic; font-weight: 400; color: var(--orange); letter-spacing: -.01em; }
+strong { font-weight: 600; }
+a { color: inherit; text-decoration: none; border-bottom: 2px solid var(--orange); }
+code {
+  font-family: var(--mono); font-size: .8em;
+  background: var(--beige-dark); padding: 2px 8px; border-radius: 6px;
+}
+ul { margin: 0; padding: 0; list-style: none; }
+li { position: relative; padding-left: 28px; margin-bottom: 12px; }
+li::before {
+  content: ""; position: absolute; left: 2px; top: .56em;
+  width: 11px; height: 11px; border-radius: 50%; background: var(--orange);
+}
+.small { font-size: 20px; color: var(--muted); }
+.tiny  { font-size: 16px; color: var(--muted); }
+
+/* small mono label with section index */
+.eyebrow {
+  font-family: var(--mono); font-size: 16px; text-transform: uppercase;
+  letter-spacing: .1em; color: var(--muted); margin-bottom: 18px;
+}
+.eyebrow b { color: var(--orange); font-weight: 500; margin-right: 12px; }
+
+/* pills */
+.pill {
+  display: inline-block; font-family: var(--mono); font-size: 17px;
+  padding: 6px 16px; margin: 0 8px 10px 0; border-radius: 999px;
+  border: 1.5px solid var(--navy); background: transparent;
+}
+.pill.on  { background: var(--navy); color: var(--white); }
+.pill.hot { background: var(--orange); border-color: var(--orange); color: var(--navy); }
+
+/* layout helpers */
+.cols   { display: flex; gap: 48px; }
+.cols > div { flex: 1; }
+.cols .w2 { flex: 1.35; }
+.card {
+  background: var(--white); border-radius: 18px; padding: 22px 26px;
+  border: 1.5px solid var(--beige-dark);
+}
+.card.navy { background: var(--navy); color: var(--white); border-color: var(--navy); }
+
+/* ---------- dark slides ---------- */
+.dark { background: var(--navy); color: var(--white); }
+.dark::after { background-image: url(probabl-logo-white.svg); }
+.dark .remark-slide-number { color: rgba(255,255,255,.55); }
+.dark .eyebrow, .dark .small { color: rgba(255,255,255,.62); }
+.dark a { border-color: var(--orange); }
+.dark code { background: rgba(255,255,255,.12); }
+.dark li::before { background: var(--blue-light); }
+
+.title { justify-content: center; }
+.title h1 { max-width: 900px; margin-bottom: 30px; }
+.title .sub { font-size: 30px; line-height: 1.3; color: rgba(255,255,255,.78); max-width: 640px; letter-spacing: -.01em; }
+.title .who { position: absolute; right: 72px; bottom: 30px; font-family: var(--mono); font-size: 16px; color: rgba(255,255,255,.62); }
+.title .remark-slide-number { display: none; }
+.title .blob {
+  position: absolute; right: -150px; top: -150px; width: 520px; height: 520px;
+  border-radius: 50%; background: var(--orange); opacity: .95;
+}
+.title .blob2 {
+  position: absolute; right: 170px; top: 210px; width: 150px; height: 150px;
+  border-radius: 50%; background: var(--blue-light);
+}
+
+/* ---------- timeline (slide 2) ---------- */
+.tl { border-left: 2px solid var(--navy); padding-left: 26px; margin-left: 6px; }
+.tl .step { position: relative; margin-bottom: 20px; }
+.tl .step::before {
+  content: ""; position: absolute; left: -35px; top: 8px;
+  width: 16px; height: 16px; border-radius: 50%; background: var(--beige); border: 3px solid var(--navy);
+}
+.tl .step.now::before { background: var(--orange); border-color: var(--orange); }
+.tl .date { font-family: var(--mono); font-size: 16px; color: var(--muted); display: block; }
+
+/* ---------- oversubscription grid (slide 3) ---------- */
+.threads { display: flex; gap: 10px; margin: 6px 0 14px; }
+.threads .t { flex: 1; border-radius: 12px; background: var(--white); border: 1.5px solid var(--navy); padding: 8px 6px 6px; text-align: center; }
+.threads .t span { display: block; font-family: var(--mono); font-size: 12px; margin-bottom: 6px; }
+.threads .d { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.threads .d i { display: block; aspect-ratio: 1; border-radius: 50%; background: var(--orange); }
+.dot { display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--orange); flex: none; }
+.cores { display: flex; gap: 10px; margin-bottom: 4px; }
+.cores div { flex: 1; height: 14px; border-radius: 4px; background: var(--navy); }
+.bignum { font-size: 84px; font-weight: 500; letter-spacing: -.04em; line-height: 1; }
+.run { display: flex; align-items: center; gap: 40px; margin-bottom: 26px; }
+.run .what { flex: 1; }
+.run .num { width: 230px; text-align: right; font-size: 64px; font-weight: 500; letter-spacing: -.04em; line-height: 1; }
+.run .num small { display: block; font-size: 20px; font-weight: 400; letter-spacing: 0; color: var(--muted); margin-top: 8px; }
+.track { height: 24px; background: var(--beige-dark); border-radius: 8px; margin-top: 12px; overflow: hidden; }
+.track b { display: block; height: 100%; border-radius: 8px; }
+.cores.busy div { background: var(--orange); }
+.bignum small { font-size: 28px; letter-spacing: -.01em; font-weight: 400; color: var(--muted); }
+
+/* ---------- bar charts (slide 6) ---------- */
+.legend { font-family: var(--mono); font-size: 15px; margin-bottom: 14px; }
+.legend span { margin-right: 24px; white-space: nowrap; }
+.legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; margin-right: 8px; vertical-align: -2px; }
+.grp { display: flex; align-items: flex-start; margin-bottom: 12px; }
+.grp .name { width: 215px; font-weight: 500; font-size: 21px; line-height: 1.2; padding-top: 0; }
+.grp .name small { display: block; font-family: var(--mono); font-weight: 400; font-size: 13px; color: var(--muted); margin-top: 4px; }
+.grp .bars { flex: 1; }
+.bar { display: flex; align-items: center; height: 24px; margin-bottom: 4px; }
+.bar b {
+  display: block; height: 100%; border-radius: 0 8px 8px 0; min-width: 5px;
+}
+.bar span { font-family: var(--mono); font-size: 16px; margin-left: 10px; white-space: nowrap; }
+.bar span u { text-decoration: none; color: var(--muted); }
+.c-main { background: #b9b5ae; }
+.c-pr   { background: var(--orange); }
+.c-seq  { background: var(--blue-light); }
+.c-loky { background: var(--navy); }
+.axis { margin-left: 215px; border-top: 1.5px dashed var(--beige-dark); position: relative; height: 0; }
+
+/* ---------- tables ---------- */
+table { border-collapse: collapse; width: 100%; font-size: 20px; }
+th { font-family: var(--mono); font-weight: 400; font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); text-align: right; padding: 8px 10px; border-bottom: 2px solid var(--navy); }
+th:first-child, td:first-child { text-align: left; }
+td { text-align: right; padding: 9px 10px; border-bottom: 1px solid var(--beige-dark); font-variant-numeric: tabular-nums; }
+td:first-child { font-weight: 500; }
+td small { color: var(--muted); font-size: .78em; }
+tr.pr td { background: rgba(255,121,0,.12); }
+td.win { font-weight: 600; }
+td.win::after { content: " ●"; color: var(--orange); font-size: .6em; vertical-align: 2px; }
+
+/* ---------- code ---------- */
+.remark-code, .remark-inline-code { font-family: var(--mono); }
+pre { margin: 0; }
+.remark-code {
+  background: var(--navy); color: #e8e8f2; border-radius: 16px;
+  padding: 22px 26px !important; font-size: 17px; line-height: 1.55; display: block;
+}
+.hljs-comment { color: #7d7fa6; font-style: normal; }
+.run-code { color: #f0f0f8; }
+.chain { display: flex; align-items: stretch; gap: 10px; margin: 26px 0 30px; }
+.chain .step { flex: 1; border-radius: 16px; padding: 18px 18px 16px; background: var(--white); border: 1.5px solid var(--navy); }
+.chain .step.native { background: var(--navy); color: var(--white); border-color: var(--navy); }
+.chain .step .tag { font-family: var(--mono); font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 10px; }
+.chain .step.native .tag { color: var(--blue-light); }
+.chain .step h3 { font-size: 24px; margin-bottom: 8px; }
+.chain .step p { font-size: 18px; line-height: 1.35; margin: 0; }
+.chain .arrow { display: flex; align-items: center; font-size: 30px; color: var(--orange); }
+.run-code .hk { color: #4cd0ff; font-weight: 600; }
+.run-code .hs, .run-code .hn { color: #ff9a3d; }
+.hljs-keyword, .hljs-built_in { color: var(--blue-light); }
+.hljs-string, .hljs-number { color: var(--orange); }
+.hljs-title, .hljs-function { color: #fff; }
+.hljs-params { color: #e8e8f2; }
+
+.url { font-family: var(--mono); font-size: 18px; }
+.callout {
+  border-left: 5px solid var(--orange); padding: 4px 0 4px 20px; margin-top: 18px;
+  font-size: 23px;
+}
+</style>
+</head>
+<body>
+<textarea id="source">
+
+class: dark title
+background-color: #040524
+
+<div class="blob"></div><div class="blob2"></div>
+
+<div class="eyebrow"><b>●</b>Lightning talk · 5 min</div>
+
+# Free-threading meets *nested parallelism*
+
+<div class="sub">Early results on fixing BLAS and OpenMP oversubscription in scikit-learn, with <code>joblib#1871</code></div>
+
+<div class="sub" style="margin-top:22px;font-size:24px;color:var(--orange)">Removing the GIL promises efficient multithreading in Python.</div>
+
+<div class="who">Olivier Grisel · Probabl</div>
+
+???
+(~15 s) Hi everyone. Removing the GIL promises efficient multithreading in Python. Quick talk on a very practical consequence of free-threaded Python for scikit-learn users: what happens when you nest joblib parallelism with BLAS and OpenMP threads — and an open PR that fixes it.
+
+---
+
+<div class="eyebrow"><b>01</b>Context</div>
+
+## Free-threading in the *scipy ecosystem*
+
+<div class="cols">
+<div class="w2">
+<div class="tl">
+<div class="step"><span class="date">Oct 2024 · Python 3.13</span>Experimental free-threaded build (PEP 703)</div>
+<div class="step now"><span class="date">Oct 2025 · Python 3.14</span>Officially supported (PEP 779)</div>
+<div class="step"><span class="date">Today</span>The ecosystem ships <code>cp3xxt</code> wheels, the long tail is being fixed</div>
+</div>
+<div class="callout">Threads share memory: <strong>no pickling, no IPC, no worker start-up</strong></div>
+</div>
+<div>
+<div class="small" style="margin-bottom:10px">Free-threaded builds used in this talk</div>
+<span class="pill on">Python 3.14t</span>
+<span class="pill on">NumPy 2.5</span>
+<span class="pill on">SciPy 1.18</span>
+<span class="pill on">pandas 3.0</span>
+<span class="pill on">scikit-learn 1.10.dev</span>
+<span class="pill">joblib</span>
+<span class="pill">threadpoolctl</span>
+<div class="tiny" style="margin-top:14px">Status of every package:<br><span class="url">py-free-threading.github.io/tracking</span></div>
+</div>
+</div>
+
+???
+(~45 s) Free-threaded CPython was experimental in 3.13 and is officially supported in 3.14. NumPy, SciPy, pandas, matplotlib, scikit-learn and the build tooling now ship free-threaded wheels, and the remaining gaps are tracked on py-free-threading.github.io. For ML this is a big deal: the joblib *threading* backend can finally use all cores for pure-Python code, with zero serialization cost. The benchmarks later use this exact stack.
+
+---
+
+<div class="eyebrow"><b>02</b>The problem · nesting</div>
+
+## One call, *two* layers of parallelism
+
+<pre class="remark-code run-code" style="font-size:16px;line-height:1.5;padding:16px 20px !important;margin:0">RandomizedSearchCV(blas_pipeline, param_grid).fit(X, y)</pre>
+
+<div class="chain">
+<div class="step"><div class="tag">joblib · Python</div><h3>Workers</h3><p>The search runs fits in worker threads or processes</p></div>
+<div class="arrow">→</div>
+<div class="step native"><div class="tag">Python</div><h3>blas_pipeline.fit</h3><p>Pure Python code, run once per worker</p></div>
+<div class="arrow">→</div>
+<div class="step"><div class="tag">numpy · scipy</div><h3>BLAS call</h3><p>Matrix products and solvers call into the BLAS library</p></div>
+<div class="arrow">→</div>
+<div class="step native"><div class="tag">OpenBLAS · native</div><h3>BLAS kernel</h3><p>run in its own pool of native threads</p></div>
+</div>
+???
+(~30 s) Here is where the nesting comes from. One call on the search object. The search runs many fits in workers. Each worker runs Python code, blas_pipeline.fit, which calls numpy, which calls into OpenBLAS, which starts its own worker threads. Every layer can multiply the thread count, and that is the oversubscription we measure in the next slides.
+
+---
+<div class="eyebrow"><b>02</b>The problem · baseline</div>
+
+## Sequential outer Python loop: the *baseline*
+
+<div class="cols">
+<div>
+<div style="height:124px;margin-top:6px"><pre class="remark-code run-code" style="font-size:14px;line-height:1.5;padding:16px 20px !important;margin:0"><span class="hk">with</span> joblib.parallel_config(backend=<span class="hs">"sequential"</span>):
+    RandomizedSearchCV(blas_pipeline, param_grid).fit(X, y)</pre>
+</div>
+<div class="card navy" style="margin-top:16px;height:236px"><div class="small" style="color:rgba(255,255,255,.6)">OpenBLAS + OpenMP, <code style="background:rgba(255,255,255,.12)">n_jobs=1</code></div><div class="bignum" style="color:var(--white);margin:8px 0 4px">9.9 s</div><div style="font-size:21px;line-height:1.3">The reference every parallel run is compared to</div></div>
+
+</div>
+<div class="w2">
+<div class="small" style="height:56px;margin-bottom:10px">Sequential · <code>n_jobs=1</code>: one Python thread, BLAS uses the 8 cores</div>
+<div class="threads" style="height:64px;margin-top:0"><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>T1</span><div class="d" style="flex:1;align-content:center;grid-template-columns:repeat(8,1fr);gap:10px"><i class="dot" style="justify-self:center"></i><i class="dot" style="justify-self:center"></i><i class="dot" style="justify-self:center"></i><i class="dot" style="justify-self:center"></i><i class="dot" style="justify-self:center"></i><i class="dot" style="justify-self:center"></i><i class="dot" style="justify-self:center"></i><i class="dot" style="justify-self:center"></i></div></div></div>
+<div class="tiny" style="height:20px;margin-top:8px">1 Python thread → 8 OpenBLAS threads, one per core</div>
+<div class="cores busy" style="margin-top:6px"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+<div class="tiny" style="margin-top:6px">8 physical cores</div>
+<ul style="margin-top:26px;height:120px">
+<li>One Python thread, and BLAS spreads its work over the 8 cores</li>
+<li>Every core is busy, nothing is oversubscribed</li>
+</ul>
+</div>
+</div>
+???
+(~25 s) Start with the baseline. One Python thread calls BLAS, which uses the 8 cores with its own native threads: every core is busy, nothing is oversubscribed. On OpenBLAS with OpenMP, the whole run takes 9.9 seconds. In code, this is one context manager: the sequential backend around the search.
+
+---
+<div class="eyebrow"><b>02</b>The problem · process-based</div>
+
+## Process-based: 8 processes × *1* thread
+
+<div class="cols">
+<div>
+<div style="height:124px;margin-top:6px"><pre class="remark-code run-code" style="font-size:14px;line-height:1.5;padding:16px 20px !important;margin:0"><span class="hk">with</span> joblib.parallel_config(backend=<span class="hs">"loky"</span>, n_jobs=<span class="hn">8</span>):
+    RandomizedSearchCV(blas_pipeline, param_grid).fit(X, y)</pre>
+</div>
+<div class="card navy" style="margin-top:16px;height:236px"><div class="small" style="color:rgba(255,255,255,.6)">OpenBLAS + OpenMP, <code style="background:rgba(255,255,255,.12)">n_jobs=8</code></div><div class="bignum" style="color:var(--white);margin:8px 0 4px">3.1 s</div><div style="font-size:21px;line-height:1.3">3.3× faster than sequential<br><strong>no oversubscription</strong></div></div>
+
+</div>
+<div class="w2">
+<div class="small" style="height:56px;margin-bottom:10px">8 worker processes, one BLAS thread each</div>
+<div class="threads" style="height:64px;margin-top:0"><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>P1</span><div class="d" style="flex:1;display:flex;align-items:center;justify-content:center"><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>P2</span><div class="d" style="flex:1;display:flex;align-items:center;justify-content:center"><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>P3</span><div class="d" style="flex:1;display:flex;align-items:center;justify-content:center"><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>P4</span><div class="d" style="flex:1;display:flex;align-items:center;justify-content:center"><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>P5</span><div class="d" style="flex:1;display:flex;align-items:center;justify-content:center"><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>P6</span><div class="d" style="flex:1;display:flex;align-items:center;justify-content:center"><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>P7</span><div class="d" style="flex:1;display:flex;align-items:center;justify-content:center"><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>P8</span><div class="d" style="flex:1;display:flex;align-items:center;justify-content:center"><i class="dot"></i></div></div></div>
+<div class="tiny" style="height:20px;margin-top:8px">8 processes × 1 OpenBLAS thread each</div>
+<div class="cores busy" style="margin-top:6px"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+<div class="tiny" style="margin-top:6px">8 physical cores</div>
+<ul style="margin-top:26px;height:120px">
+<li><code>OMP_NUM_THREADS</code> and friends are set per worker <strong>process</strong>: fine</li>
+<li>Costs process start-up and data transfer, which threads avoid</li>
+</ul>
+</div>
+</div>
+???
+(~25 s) For comparison, the process-based backend. Each worker is a process, and joblib sets OMP_NUM_THREADS and friends to cpu_count divided by n_jobs, so each worker gets one thread. Eight workers on eight cores, no oversubscription: 3.1 seconds, about 3.3 times faster than sequential. The price is process start-up and data transfer, which the threading backend avoids. In code, the same search with the loky backend and n_jobs=8.
+
+---
+<div class="eyebrow"><b>02</b>The problem · threading</div>
+
+## Threading: 8 × 8 = *64* threads
+
+<div class="cols">
+<div>
+<div style="height:124px;margin-top:6px"><pre class="remark-code run-code" style="font-size:14px;line-height:1.5;padding:16px 20px !important;margin:0"><span class="hk">with</span> joblib.parallel_config(backend=<span class="hs">"threading"</span>, n_jobs=<span class="hn">8</span>):
+    RandomizedSearchCV(blas_pipeline, param_grid).fit(X, y)</pre>
+</div>
+<div class="card navy" style="margin-top:16px;height:236px"><div class="small" style="color:rgba(255,255,255,.6)">OpenBLAS + OpenMP, <code style="background:rgba(255,255,255,.12)">n_jobs=8</code></div><div class="bignum" style="color:var(--orange);margin:8px 0 4px">70.8 s</div><div style="font-size:21px;line-height:1.3">vs 9.9 s sequential:<br><strong>7× slower</strong> with 8 workers</div></div>
+
+</div>
+<div class="w2">
+<div class="small" style="height:56px;margin-bottom:10px">8 Python threads, each calling BLAS</div>
+<div class="threads" style="height:64px;margin-top:0;gap:8px"><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>T1</span><div class="d" style="flex:1;align-content:center;grid-template-columns:repeat(4,10px);gap:4px;justify-content:center"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>T2</span><div class="d" style="flex:1;align-content:center;grid-template-columns:repeat(4,10px);gap:4px;justify-content:center"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>T3</span><div class="d" style="flex:1;align-content:center;grid-template-columns:repeat(4,10px);gap:4px;justify-content:center"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>T4</span><div class="d" style="flex:1;align-content:center;grid-template-columns:repeat(4,10px);gap:4px;justify-content:center"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>T5</span><div class="d" style="flex:1;align-content:center;grid-template-columns:repeat(4,10px);gap:4px;justify-content:center"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>T6</span><div class="d" style="flex:1;align-content:center;grid-template-columns:repeat(4,10px);gap:4px;justify-content:center"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>T7</span><div class="d" style="flex:1;align-content:center;grid-template-columns:repeat(4,10px);gap:4px;justify-content:center"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div></div><div class="t" style="flex:1;display:flex;flex-direction:column;padding:6px 0 0"><span>T8</span><div class="d" style="flex:1;align-content:center;grid-template-columns:repeat(4,10px);gap:4px;justify-content:center"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div></div></div>
+<div class="tiny" style="height:20px;margin-top:8px">8 Python threads × 8 OpenBLAS threads = 64 threads</div>
+<div class="cores " style="margin-top:6px"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+<div class="tiny" style="margin-top:6px">8 physical cores</div>
+<ul style="margin-top:26px;height:120px">
+<li>Threads share one process: env vars are read <strong>once</strong>, too late</li>
+<li>64 native threads compete for 8 cores</li>
+</ul>
+</div>
+</div>
+???
+(~45 s) Here's the issue. With the threading backend, we have one process, the native thread pools already exist, and every one of my 8 Python threads calls into BLAS which wakes up 8 native threads. 64 threads on 8 cores. On the OpenBLAS-OpenMP build, the 8-job run takes 70 seconds instead of 10 for the sequential one. In code, the only change is the backend: threading with n_jobs=8.
+
+---
+<div class="eyebrow"><b>03</b>Why it's hard</div>
+
+## Native thread pools don't *compose*
+
+<div class="cols">
+<div class="card">
+<h3>OpenMP</h3>
+<p class="small">Thread count is a <strong>per-thread</strong> setting: must be set from <em>inside</em> each worker thread</p>
+</div>
+<div class="card">
+<h3>OpenBLAS <span class="tiny">pthreads</span></h3>
+<p class="small">One <strong>process-wide</strong> pool and limit: needs a single &ldquo;controlling thread&rdquo; and restoring afterwards</p>
+</div>
+<div class="card">
+<h3>MKL</h3>
+<p class="small">Global <strong>and</strong> thread-local limit APIs, with different semantics</p>
+</div>
+</div>
+
+<div class="callout" style="margin-top:34px">
+<code>threadpoolctl</code> 3.8+ adds the missing building blocks: cached controllers, per-worker-thread limits, controlling-thread ownership
+</div>
+
+???
+(~30 s) Why not just set an env var? Those are read when the library loads. At runtime you need the library's own API, and they all behave differently: OpenMP limits are per thread, OpenBLAS with pthreads has a single global pool, MKL has both. threadpoolctl is the abstraction layer, and recent versions added the missing pieces: cached controllers, per-worker-thread limits and an ownership mechanism for OpenBLAS.
+
+---
+
+
+<div class="eyebrow"><b>04</b>Results · 8 performance cores</div>
+
+## Threading goes from *worst* to *best*
+
+<div class="small" style="margin:-8px 0 12px">scikit-learn <code>RandomizedSearchCV</code> on OpenML 42165 · speedup vs <code>n_jobs=1</code> at <code>n_jobs=8</code></div>
+
+<div class="legend">
+<span><i style="background:var(--blue-light)"></i>sequential</span>
+<span><i style="background:#b9b5ae"></i>threading · main</span>
+<span><i style="background:var(--orange)"></i>threading · PR</span>
+<span><i style="background:var(--navy)"></i>process-based</span>
+</div>
+
+<div class="grp"><div class="name">OpenBLAS<br>OpenMP</div><div class="bars">
+<div class="bar"><b class="c-seq" style="width:25%"></b><span>1.00× <u>9.9 s</u></span></div>
+<div class="bar"><b class="c-main" style="width:3.5%"></b><span>0.14× <u>70.8 s</u></span></div>
+<div class="bar"><b class="c-pr" style="width:95.5%"></b><span>3.82× <u>2.8 s</u></span></div>
+<div class="bar"><b class="c-loky" style="width:82%"></b><span>3.28×</span></div>
+</div></div>
+
+<div class="grp"><div class="name">OpenBLAS<br>pthreads</div><div class="bars">
+<div class="bar"><b class="c-seq" style="width:25%"></b><span>1.00× <u>9.6 s</u></span></div>
+<div class="bar"><b class="c-main" style="width:23.5%"></b><span>0.94×</span></div>
+<div class="bar"><b class="c-pr" style="width:88.5%"></b><span>3.54× <u>2.7 s</u></span></div>
+<div class="bar"><b class="c-loky" style="width:76%"></b><span>3.05×</span></div>
+</div></div>
+
+<div class="grp"><div class="name">MKL</div><div class="bars">
+<div class="bar"><b class="c-seq" style="width:25%"></b><span>1.00× <u>9.9 s</u></span></div>
+<div class="bar"><b class="c-main" style="width:76%"></b><span>3.05×</span></div>
+<div class="bar"><b class="c-pr" style="width:90%"></b><span>3.59× <u>2.7 s</u></span></div>
+<div class="bar"><b class="c-loky" style="width:81%"></b><span>3.23×</span></div>
+</div></div>
+
+???
+(~50 s) Benchmark by Itamar: a RandomizedSearchCV regression pipeline, 8 performance cores, the same R² everywhere, so results are identical. Blue is sequential, the 1.00× reference for each row. Grey is the threading backend on main: with OpenBLAS-OpenMP it's 7 times slower than sequential, with pthreads it gets no speedup at all, and with MKL it's okay-ish. Orange is the same backend with the PR: 3.5 to 3.8x everywhere. Navy is process-based, unchanged by the PR. Threading now beats process-based on all three BLAS flavours, since there's no IPC overhead.
+
+---
+
+<div class="eyebrow"><b>05</b>Status</div>
+
+## Early results, what's *left*
+
+<div class="cols">
+<div>
+<h3>Will ship in</h3>
+<ul>
+<li><code>joblib</code> 1.7</li>
+<li><code>threadpoolctl</code> 3.9</li>
+</ul>
+</div>
+<div>
+<h3>Future</h3>
+<ul>
+<li>joblib could default to the threading backend on free-threaded Python</li>
+</ul>
+</div>
+</div>
+
+<div class="callout"><strong>Try it</strong> on your own pipelines and report feedback:<br><span class="url">https://github.com/joblib/joblib/pull/1871</span></div>
+
+<div class="tiny" style="margin-top:30px">Credits: Itamar Turner-Trauring (PR &amp; benchmarks) · Quansight Labs · NASA ROSES grant</div>
+
+???
+(~30 s) joblib 1.7 and threadpoolctl 3.9 will include this change. In the future, joblib could default to the threading backend on free-threaded Python. Please try the PR on your own pipelines and post your feedback on it. Thanks to Itamar Turner-Trauring for the PR and the benchmarks, and to Quansight Labs and the NASA ROSES grant for their support.
+
+</textarea>
+
+<script src="remark.min.js"></script>
+<script>
+  var slideshow = remark.create({
+    ratio: '16:9',
+    highlightLanguage: 'python',
+    highlightStyle: 'default',
+    highlightLines: false,
+    countIncrementalSlides: false,
+    slideNumberFormat: '%current% / %total%'
+  });
+</script>
+</body>
+</html>
